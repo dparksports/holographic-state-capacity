@@ -15,6 +15,23 @@ def test_n_grid_is_powers_of_two_bounded_by_the_pool():
     assert n_grid(20) == ()
 
 
+def test_n_grid_reserves_items_for_a_dictionary():
+    assert n_grid(1000, reserve=100) == (16, 32, 64, 128, 256)
+    assert n_grid(1000, reserve=900) == (16, 32)      # keys and the dictionary have to fit alongside 2n
+
+
+def test_dictionary_mode_decodes_against_the_primitives_and_never_lowers_capacity():
+    """With M primitives the decoder chooses among the M: attention stays perfect and bundles can only gain."""
+    def n_star(dictionary):
+        cfg = Config(repo_id="test", data_dir=".", out_dir=".", dims=(1024,), seeds=2, n_queries=64, max_n=256, dictionary_size=dictionary)
+        rows = [run_trial(cfg, {}, 4096, n, 1024, "random", arm, seed, _offset(1024)) for n in (16, 64, 256) for arm in ("softmax", "hrr") for seed in range(2)]
+        return summarize(rows)
+
+    plain, small = n_star(0), n_star(8)
+    assert small["softmax/random/1024"]["n_star_99"] is None
+    assert small["hrr/random/1024"]["n_star_99"] >= plain["hrr/random/1024"]["n_star_99"]
+
+
 def test_n_star_takes_the_largest_passing_load():
     points = [{"n": 16, "recall": 1.0}, {"n": 32, "recall": 0.995}, {"n": 64, "recall": 0.95}, {"n": 128, "recall": 0.5}]
     assert _n_star(points, 0.99) == 32

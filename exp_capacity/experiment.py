@@ -41,6 +41,7 @@ class Config:
     phase_scale: float = 0.6                # phase standard deviation (in units of pi) for unit vectors
     offset_seed: int = 20261221
     max_n: int = 1 << 30               # cap on the largest load (used by the smoke run)
+    dictionary_size: int = 0           # 0: every stored value is a candidate; M: values come from M primitives
 
     def to_json(self) -> dict:
         data = asdict(self)
@@ -55,9 +56,9 @@ def stable_seed(*parts) -> int:
     return int.from_bytes(digest, "little") & ((1 << 62) - 1)
 
 
-def n_grid(pool_size: int, max_n: int = 1 << 30) -> tuple:
-    """Powers of two from 16 up to the largest n for which 2n distinct items exist."""
-    return tuple(n for n in (2**k for k in range(4, 18)) if 2 * n <= pool_size and n <= max_n)
+def n_grid(pool_size: int, max_n: int = 1 << 30, reserve: int = 0) -> tuple:
+    """Powers of two from 16 up to the largest n for which 2n items and `reserve` more exist."""
+    return tuple(n for n in (2**k for k in range(4, 18)) if 2 * n + reserve <= pool_size and n <= max_n)
 
 
 def decode(readout: torch.Tensor, candidates: torch.Tensor, true_idx: torch.Tensor) -> tuple:
@@ -75,23 +76,39 @@ def decode(readout: torch.Tensor, candidates: torch.Tensor, true_idx: torch.Tens
 
 
 def run_trial(cfg: Config, views: dict, pool_size: int, n: int, dim: int, geometry: str, arm: str, seed: int, offset: torch.Tensor) -> dict:
-    """Store n key-value pairs in one memory, query up to n_queries keys, decode."""
+    """Store n key-value pairs in one memory, query up to n_queries keys, decode.
+
+    Without a dictionary, values are n further items and the decoder chooses among them.
+    With a dictionary of M primitives, every value is one of the M and the decoder chooses
+    among the M: the paper's setting, a Hopfield cleanup over 50 to 100 primitives.
+    """
     started = time.perf_counter()
+    size = cfg.dictionary_size
     positions = torch.randperm(pool_size, generator=torch.Generator().manual_seed(stable_seed(seed, "items")))
-    key_pos, value_pos = positions[:n], positions[n : 2 * n]
+    key_pos = positions[size : size + n]
+    value_pos = positions[size + n : size + 2 * n]
     if geometry == "random":
         vectors = F.normalize(
-            torch.randn(2 * n, dim, generator=torch.Generator().manual_seed(stable_seed(seed, "vectors", dim))),
+            torch.randn(size + 2 * n, dim, generator=torch.Generator().manual_seed(stable_seed(seed, "vectors", dim))),
             dim=1,
         )
-        keys, values = vectors[:n], vectors[n:]
+        keys, values = vectors[size : size + n], vectors[size + n :]
+        dictionary = vectors[:size]
     else:
-        keys, values = views[(geometry, dim)][key_pos], views[(geometry, dim)][value_pos]
+        pool = views[(geometry, dim)]
+        keys = pool[key_pos]
+        dictionary = pool[positions[:size]] if size else None
+        values = None if size else pool[value_pos]
     query_idx = torch.randperm(n, generator=torch.Generator().manual_seed(stable_seed(seed, "queries")))[: min(n, cfg.n_queries)]
     queries = keys[query_idx]
+    if size:
+        value_idx = torch.randint(0, size, (n,), generator=torch.Generator().manual_seed(stable_seed(seed, "values")))
+        values, candidates, true_idx = dictionary[value_idx], dictionary, value_idx[query_idx]
+    else:
+        candidates, true_idx = values, query_idx
 
     def measure(readout: torch.Tensor, candidates: torch.Tensor, beta=None) -> dict:
-        correct, margin, fidelity = decode(readout, candidates, query_idx)
+        correct, margin, fidelity = decode(readout, candidates, true_idx)
         return {
             "recall": correct.float().mean().item(),
             "margin": margin.mean().item(),
@@ -104,21 +121,22 @@ def run_trial(cfg: Config, views: dict, pool_size: int, n: int, dim: int, geomet
         scores = queries @ keys.T
         best = None
         for beta in cfg.betas:
-            result = measure(torch.softmax(beta * scores, dim=1) @ values, values, beta)
+            result = measure(torch.softmax(beta * scores, dim=1) @ values, candidates, beta)
             rank = (result["recall"], result["margin"], -beta)
             if best is None or rank > best[0]:
                 best = (rank, result)
         result = best[1]
     elif arm == "linear":
-        result = measure(memories.linear_readout(keys, values, queries), values)
+        result = measure(memories.linear_readout(keys, values, queries), candidates)
     elif arm == "hrr":
-        result = measure(memories.hrr_readout(keys, values, queries), values)
+        result = measure(memories.hrr_readout(keys, values, queries), candidates)
     elif arm == "fhrr":
         scale = cfg.phase_scale * math.sqrt(dim)
         zkeys = memories.phase_encode(keys, offset, scale)
         zvalues = memories.phase_encode(values, offset, scale)
         zqueries = memories.phase_encode(queries, offset, scale)
-        result = measure(memories.fhrr_readout(zkeys, zvalues, zqueries), memories.to_real_space(zvalues))
+        zcandidates = memories.phase_encode(candidates, offset, scale)
+        result = measure(memories.fhrr_readout(zkeys, zvalues, zqueries), memories.to_real_space(zcandidates))
     else:
         raise ValueError("unknown memory: %s" % arm)
 
@@ -133,7 +151,7 @@ def run_trial(cfg: Config, views: dict, pool_size: int, n: int, dim: int, geomet
 
 def run_grid(cfg: Config, pool_size: int, views: dict, embedding_dim: int, log=print) -> list:
     """Every trial of the grid. Items are drawn once per (n, seed) and shared by all memories."""
-    ns = n_grid(pool_size, cfg.max_n)
+    ns = n_grid(pool_size, cfg.max_n, cfg.dictionary_size)
     dims = sorted({int(min(dim, embedding_dim)) for dim in cfg.dims})
     offsets = {dim: memories.random_phase_offset(dim, cfg.offset_seed) for dim in dims}
     total = len(dims) * len(ns) * cfg.seeds * len(cfg.geometries) * len(cfg.arms)

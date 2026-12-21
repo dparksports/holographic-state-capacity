@@ -40,6 +40,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--geometries", nargs="+", choices=experiment.GEOMETRIES, default=list(experiment.GEOMETRIES))
     parser.add_argument("--arms", nargs="+", choices=experiment.ARMS, default=list(experiment.ARMS))
     parser.add_argument("--max-n", type=int, default=1 << 30, help="cap on the largest load")
+    parser.add_argument("--dictionary", type=int, default=0, metavar="M", help="cleanup dictionary of M primitives: every value is one of them and the decoder chooses among them (default: 0, every stored value is a candidate)")
     parser.add_argument("--hf-token", default=os.environ.get("HF_TOKEN"), help="Hugging Face token for gated models (default: HF_TOKEN)")
     parser.add_argument("--smoke", action="store_true", help="tiny grid written to results/smoke, to check the pipeline")
     return parser.parse_args(argv)
@@ -47,13 +48,15 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    out_dir = args.out or ROOT / "results" / ("smoke" if args.smoke else args.model.split("/")[-1].lower())
+    name = "smoke" if args.smoke else args.model.split("/")[-1].lower() + ("-dict%d" % args.dictionary if args.dictionary else "")
+    out_dir = args.out or ROOT / "results" / name
     dims, seeds, n_queries, max_n = tuple(sorted(set(args.dims))), args.seeds, args.n_queries, args.max_n
     if args.smoke:
         dims, seeds, n_queries, max_n = (256, 512), 2, 32, 1024
     cfg = experiment.Config(
         repo_id=args.model, data_dir=args.data_dir, out_dir=out_dir, dims=dims,
         geometries=tuple(args.geometries), arms=tuple(args.arms), seeds=seeds, n_queries=n_queries, max_n=max_n,
+        dictionary_size=args.dictionary,
     )
 
     if args.command in ("fetch", "run", "all"):
@@ -79,7 +82,7 @@ def main(argv=None) -> int:
             "vocab_size": int(table.matrix.shape[0]),
             "embedding_dim": int(table.matrix.shape[1]),
             "pool_size": len(table.pool_tokens),
-            "n_grid": list(experiment.n_grid(len(table.pool_tokens), max_n)),
+            "n_grid": list(experiment.n_grid(len(table.pool_tokens), max_n, args.dictionary)),
             "dims": sorted({row["dim"] for row in rows}),
             "trials": len(rows),
             "elapsed_seconds": time.time() - started,
