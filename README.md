@@ -42,12 +42,13 @@ pass `--model meta-llama/Meta-Llama-3-8B` to run the paper's own model if you ha
 | `exp_capacity/experiment.py` | The trial, the grid, capacity and fidelity summaries |
 | `exp_capacity/report.py` | Figures and the generated results page |
 | `tests/` | Synthetic-data tests of the mathematics and the mechanics |
-| `results/<model>/` | `trials.csv`, `summary.json`, `figures/`, `RESULTS.md` |
+| `results/<model>/` | `trials.csv`, `summary.json`, `figures/`, `RESULTS.md` (`-dict100` and `-dict16` for the extension) |
 
 ## Results
 
-One run, 20 December 2026, on an Apple-silicon Mac: 12,000 trials in 11.6 minutes on the
-16,648 word-like tokens of Mistral-7B-v0.1. Every table and figure is in
+Three runs, 20 and 21 December 2026, on an Apple-silicon Mac, on the 16,648 word-like tokens of
+Mistral-7B-v0.1: the pre-registered grid of 12,000 trials in 11.6 minutes, then two dictionary
+runs of 12,000 trials each in about 5 minutes. Every table and figure is in
 [results/mistral-7b-v0.1/RESULTS.md](results/mistral-7b-v0.1/RESULTS.md). What follows reads them
 against [PREREGISTRATION.md](PREREGISTRATION.md).
 
@@ -75,8 +76,22 @@ stored values:
   above 128.
 - FHRR on real keys: 0.062 d at d = 256 and 512, falling to 0.008 d at d = 4,096. Not supported.
 
-For this task and decoder the claim is two to four times too high. [EXTENSION.md](EXTENSION.md)
-tests the paper's own decoder, cleanup against a small dictionary.
+For this task and decoder the claim is two to four times too high.
+
+**The paper's own decoder.** [EXTENSION.md](EXTENSION.md) was committed before two further runs
+in which every value is one of M primitives and the decoder chooses among the M: M = 100, the
+paper's cleanup, and M = 16. Capacity at 99% did not move. HRR holds 16 to 128 items and FHRR 16
+to 128 at the same dimensions as before, with both dictionaries (`results/mistral-7b-v0.1-dict100`,
+`results/mistral-7b-v0.1-dict16`). Recall between grid points does rise (HRR on random keys at
+d = 4,096 and 256 items: 86% against all candidates, 91% with 100 primitives, 96% with 16), but
+the next doubling still falls short of 99%. Predictions 7 and 8 were wrong, and the case they
+named is what happened: a query fails once its readout is only about two standard deviations
+above a wrong candidate, and at any load near capacity about 2% of queries are that weak, however
+few the candidates. The limit is in the memory's readout, not in the decoder, and the claim does
+not recover under the paper's own cleanup. Two side observations: with M = 100 a load of 16 items
+gets harder, because the decoder then compares against 99 wrong primitives instead of 15; and
+linear attention loses capacity when values repeat, since keys sharing a value pool their leakage
+onto it (at d = 256, from 8,192 items and more to 512 with 100 primitives and 128 with 16).
 
 **Why the bundles stop there.** HRR's recall follows a single quantity, m = √(d/n): the mean
 fidelity in units of one wrong candidate's standard deviation. 99% needs m between 4 and 5.6,

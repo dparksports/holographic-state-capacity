@@ -1,0 +1,43 @@
+{
+  "repo_id": "mistralai/Mistral-7B-v0.1",
+  "data_dir": "/Users/oct16/Downloads/holographic-state-capacity/data/embeddings",
+  "out_dir": "/Users/oct16/Downloads/holographic-state-capacity/results/mistral-7b-v0.1-dict16",
+  "dims": [
+    256,
+    512,
+    1024,
+    2048,
+    4096
+  ],
+  "geometries": [
+    "real",
+    "whitened",
+    "random"
+  ],
+  "arms": [
+    "softmax",
+    "linear",
+    "hrr",
+    "fhrr"
+  ],
+  "seeds": 20,
+  "n_queries": 256,
+  "betas": [
+    1.0,
+    2.0,
+    4.0,
+    8.0,
+    16.0,
+    32.0,
+    64.0,
+    128.0,
+    256.0,
+    512.0,
+    1024.0,
+    2048.0
+  ],
+  "phase_scale": 0.6,
+  "offset_seed": 20261221,
+  "max_n": 1073741824,
+  "dictionary_size": 16
+}
