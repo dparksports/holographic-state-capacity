@@ -25,7 +25,8 @@ def load_run(results_dir) -> tuple:
         _ = list(csv.DictReader(handle))  # fails early when the run is incomplete
     data = json.loads((directory / "summary.json").read_text())
     config = json.loads((directory / "config.json").read_text())
-    return directory, data["summary"], data.get("meta", {}), config
+    meta = {key: value for key, value in data.items() if key != "summary"}
+    return directory, data["summary"], meta, config
 
 
 def _points(summary: dict, arm: str, geometry: str, dim: int) -> list:
@@ -109,6 +110,12 @@ def plot_fidelity(summary: dict, dim: int, geometries: tuple, path: Path) -> Non
     axes[0].legend(frameon=False, fontsize=8)
     figure.suptitle("Readout fidelity under load, d = %d" % dim, y=1.02)
     _save(figure, path)
+
+
+def _decoder(dictionary_size) -> str:
+    if dictionary_size:
+        return "%d primitives; every stored value is one of them" % int(dictionary_size)
+    return "the n stored values; every value is a candidate"
 
 
 def _fmt_int(value) -> str:
@@ -196,6 +203,7 @@ def build(results_dir) -> Path:
         "| Trials | %s |" % _fmt_int(meta.get("trials", 0)),
         "| Seeds per condition | %s |" % config.get("seeds"),
         "| Queries per trial | up to %s |" % config.get("n_queries"),
+        "| Decoder chooses among | %s |" % _decoder(config.get("dictionary_size", 0)),
         "| Wall time | %s min |" % ("%.1f" % (elapsed / 60) if elapsed is not None else "n/a"),
         "",
         "## Capacity",

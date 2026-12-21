@@ -20,9 +20,10 @@ before any real embedding was loaded.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest                       # 38 tests on synthetic vectors, offline
+.venv/bin/python -m pytest                       # 40 tests on synthetic vectors, offline
 .venv/bin/python -I run.py all --smoke           # quick pipeline check
 .venv/bin/python -I run.py all                   # fetch embeddings, run the grid, render
+.venv/bin/python -I run.py all --dictionary 100  # the paper's decoder: cleanup over 100 primitives
 ```
 
 `fetch` downloads only the embedding tensor of the checkpoint (HTTP range requests, about
@@ -35,6 +36,7 @@ pass `--model meta-llama/Meta-Llama-3-8B` to run the paper's own model if you ha
 | Path | Purpose |
 |---|---|
 | `PREREGISTRATION.md` | Design, predictions and decision rule, committed before the run |
+| `EXTENSION.md` | The dictionary runs, predicted and committed before they ran |
 | `exp_capacity/embeddings.py` | Fetch one tensor, pick word-like tokens, PCA and whitening |
 | `exp_capacity/memories.py` | The four memories and the readout cost model |
 | `exp_capacity/experiment.py` | The trial, the grid, capacity and fidelity summaries |
@@ -44,7 +46,68 @@ pass `--model meta-llama/Meta-Llama-3-8B` to run the paper's own model if you ha
 
 ## Results
 
-See `results/mistral-7b-v0.1/RESULTS.md` once a run has been committed.
+One run, 20 December 2026, on an Apple-silicon Mac: 12,000 trials in 11.6 minutes on the
+16,648 word-like tokens of Mistral-7B-v0.1. Every table and figure is in
+[results/mistral-7b-v0.1/RESULTS.md](results/mistral-7b-v0.1/RESULTS.md). What follows reads them
+against [PREREGISTRATION.md](PREREGISTRATION.md).
+
+**Attention never missed.** Softmax attention recalled 100% at every load up to 8,192 items, in
+every dimension and every key geometry. Linear attention held 1 to 4 d on real keys and 4 to 8 d
+on whitened and random keys, off the top of the grid from d = 1,024. Predictions 2 and 6 hold.
+
+Largest load recalled with at least 99% (N*99), items:
+
+| Memory | d = 256 | d = 1,024 | d = 2,048 | d = 4,096 |
+|---|---|---|---|---|
+| softmax attention | 8,192 and above | 8,192 and above | 8,192 and above | 8,192 and above |
+| linear attention, real keys | 256 | 4,096 | 8,192 and above | 8,192 and above |
+| HRR, all three geometries | under 16 | 32 | 64 | 128 |
+| FHRR, whitened or random keys | 16 | 64 | 128 | 128 |
+| FHRR, real keys | 16 | 32 | 64 | 32 |
+
+**The paper's claim.** The decision rule calls 0.10 to 0.15 d supported, 0.05 to 0.25 d partly
+supported, and anything lower not supported. Here the decoder compares each readout with all n
+stored values:
+
+- HRR: 0.031 d at every dimension. Not supported.
+- FHRR on whitened or random keys: 0.062 d up to d = 2,048 (partly supported). At d = 4,096 it
+  is 0.031 d on the grid, and recall at 256 items is 97.1 to 97.6%, so the crossing sits just
+  above 128.
+- FHRR on real keys: 0.062 d at d = 256 and 512, falling to 0.008 d at d = 4,096. Not supported.
+
+For this task and decoder the claim is two to four times too high. [EXTENSION.md](EXTENSION.md)
+tests the paper's own decoder, cleanup against a small dictionary.
+
+**Why the bundles stop there.** HRR's recall follows a single quantity, m = √(d/n): the mean
+fidelity in units of one wrong candidate's standard deviation. 99% needs m between 4 and 5.6,
+which fixes N*99 at d/16 to d/32 (measured: d/32). Prediction 3 expected two to four times more
+because it used the average fidelity. A query's fidelity in fact scatters from query to query
+with relative width √(n/d) (measured on random vectors: 0.184, 0.252, 0.350, against 0.176, 0.250,
+0.353 predicted), so in those units a query's margin is Normal with mean √(d/n) and standard
+deviation 1, and the 99% line is set by the least lucky few percent of queries. Fidelity itself
+falls as 1/√(n+1), slope -0.49 to -0.51 at every dimension, as prediction 5 said.
+
+FHRR has the same mechanism with less scatter, and reaches 99% at m of about 4, hence d/16. Above
+about 150 items a second effect joins in: its cosine to the true value levels off at 0.03, the
+residual agreement the phase encoding was tuned to, and stops tracking recall (0.053 when recall
+is 57%). A superposition grows that common part linearly in n and the item-specific part as √n,
+so past a few hundred items the common part wins whatever d is. Capacity stops doubling between
+d = 2,048 and 4,096, and the fidelity slope is -0.35, so prediction 5 holds for HRR and not for
+FHRR.
+
+**Real embeddings.** Whitening changed nothing for HRR: real, whitened and random keys give the
+same capacity and near-identical recall at every load, because word tokens are already close to
+orthogonal (mean absolute cosine 0.018 at d = 4,096, against 0.011 for random vectors). For FHRR
+the phase encoding is the problem: real keys keep a quarter of random capacity at d = 4,096 and
+recall 91% at 64 items, while whitened keys match random keys at every load. So real embeddings
+can be bound without preprocessing by HRR, and not by this FHRR encoding. Prediction 4 was right
+about FHRR and wrong about HRR.
+
+**Prediction 1** holds except at d = 256, where HRR recalls 96 to 98% at 16 items.
+
+By the line drawn in the pre-registration, HRR on whitened embeddings is under 0.05 d, so a
+fixed-size state at this capacity is a small cache in front of attention rather than a
+replacement for it. FHRR sits on that line.
 
 ## Licence
 
