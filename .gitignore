@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# downloaded model tensors (large, not ours to redistribute)
+data/
+*.bin
+*.part
+# quick pipeline checks are not results
+results/smoke/
