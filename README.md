@@ -128,3 +128,9 @@ replacement for it. FHRR sits on that line.
 
 Apache License 2.0. The FHRR arm follows `FHRRAlgebra` from
 [Holographic-Language-for-AI](https://github.com/dparksports/Holographic-Language-for-AI).
+
+---
+
+Copyright © 2026 Dan Park.
+Released under the [Apache License 2.0](LICENSE).
+Made with ❤️ in California.
